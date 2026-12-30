@@ -14,9 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Blood
+        # Pinned to the toolchain in package.blood so CI matches the version
+        # this code is written against instead of drifting with latest.
+        env:
+          BLOOD_TOOLCHAIN_AUTO: "1"
         run: |
-          curl -fsSL https://blood-lang.org/install.sh | sh
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood --version
       - name: Test
         run: blood test
       - name: Check
