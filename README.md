@@ -2,6 +2,8 @@
 
 Race public HTTP/HTTPS endpoints in parallel and report the fastest healthy one.
 
+![racecheck terminal card](docs/racecheck-card.png)
+
 Built in [Blood](https://github.com/anomalyco/blood), the agent-first systems language from Anomaly, the team behind OpenCode. racecheck is a small, real tool that shows what Blood is built for: explicit effects, deterministic tests with fake services, structured concurrency with timeouts, property tests, and a fast check/test loop.
 
 ## Example
