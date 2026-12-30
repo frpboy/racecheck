@@ -562,7 +562,7 @@ pub fn probe_all(move urls: Vec<str>, options: ProbeOptions, rounds: u64, retrie
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientTls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.awslc.Sys, tls.awslc.Live } {
         let config = parse_args(std.os.args())
         if !config.error.is_empty() {
             std.sys.Stdio.eprintln("racecheck: ${config.error}\n")
@@ -600,7 +600,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 let reactor_config = http.ClientReactorConfig.default()
                     .with_allow_http(config.allow_http)
                     .with_allow_private_ips(config.allow_private)
-                provide { http.Client.ReactorWithTls(reactor_config) } {
+                provide { http.Client.Reactor(reactor_config) } {
                     let options = ProbeOptions {
                         timeout_ms: config.timeout_ms,
                         method: config.method.clone(),
