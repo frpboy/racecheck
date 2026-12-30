@@ -148,6 +148,11 @@ use: http://127.0.0.1:18766/health
 
 HEAD with `--expect 204`, JSON, CSV, quiet mode, retries, custom header and User-Agent were also verified against the local server. 14 tests pass, check and lint clean.
 
+## Read more
+
+- [What is Blood? The agent-first language from the OpenCode team](https://frpboy.hashnode.dev/what-is-blood-the-agent-first-language-from-the-opencode-team)
+- [racecheck: racing endpoints in Blood](https://frpboy.hashnode.dev/racecheck-racing-endpoints-in-blood-an-agent-first-language)
+
 ## Browser companion
 
 [racecheck.frpboy.in](https://racecheck.frpboy.in) probes from the visitor's own browser, with CORS-opaque results labelled honestly as reachable with status hidden. There is deliberately no public server-side arbitrary-URL probing, because that is an SSRF and abuse surface. The CLI is the real tool.
