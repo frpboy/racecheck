@@ -20,10 +20,10 @@
   p { color:var(--muted); max-width: 68ch; }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:20px; margin-top:26px; }
   label { display:block; font-size:13px; color:var(--muted); margin-bottom:8px; }
-  textarea, input { width:100%; background:#000; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:12px; font:inherit; }
+  textarea, input, select { width:100%; background:#000; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:12px; font:inherit; }
   textarea { min-height:118px; resize:vertical; }
   .row { display:flex; gap:14px; flex-wrap:wrap; align-items:end; margin-top:14px; }
-  .timeout { width:180px; }
+  .timeout { width:180px; } .small { width:130px; } .expect { width:190px; }
   button { background:var(--green); color:#00150b; border:0; border-radius:10px; padding:12px 22px; font:inherit; font-weight:700; cursor:pointer; }
   button:disabled { opacity:.55; cursor:wait; }
   .note { font-size:13px; }
@@ -54,6 +54,18 @@ https://example.org</textarea>
         <label for="timeout">Timeout, milliseconds</label>
         <input id="timeout" type="number" min="100" max="30000" step="100" value="3000">
       </div>
+      <div class="small">
+        <label for="rounds">Rounds</label>
+        <input id="rounds" type="number" min="1" max="10" step="1" value="1">
+      </div>
+      <div class="small">
+        <label for="method">Method</label>
+        <select id="method"><option>GET</option><option>HEAD</option></select>
+      </div>
+      <div class="expect">
+        <label for="expect">Healthy statuses</label>
+        <input id="expect" type="text" placeholder="200-399 default">
+      </div>
       <button id="run" type="button">Race them</button>
     </div>
     <p class="note">Measured from your browser, on your network. If an endpoint does not allow cross-origin reads, the browser hides its status. Those results are labelled <strong>reachable, status hidden by CORS</strong>, never as a confirmed 200.</p>
@@ -62,9 +74,9 @@ https://example.org</textarea>
 
   <section class="panel" aria-label="CLI">
     <h2>The CLI is the real tool</h2>
-    <p>The browser page is a companion. The Blood CLI probes from your machine or server, reports true HTTP status, and prints JSON for scripts.</p>
+    <p>The browser page is a companion. The Blood CLI v0.2.0 probes from your machine or server, reports true HTTP status, and prints table, JSON, CSV or winner-only output. It supports rounds with median latency, retries, HEAD, expected statuses, custom headers and endpoint config files.</p>
     <pre>blood build racecheck.main -o ./racecheck
-./racecheck --timeout 2000 \
+./racecheck --rounds 3 --timeout 2000 \
   https://api-mumbai.example.com/health \
   https://api-singapore.example.com/health \
   https://api-frankfurt.example.com/health</pre>
@@ -90,14 +102,32 @@ function parseUrls() {
   return lines;
 }
 
-async function probe(url, timeoutMs) {
+function parseExpect() {
+  const raw = document.getElementById('expect').value.trim();
+  if (!raw) return null;
+  const set = new Set();
+  for (const part of raw.split(',')) {
+    const item = part.trim();
+    const range = item.match(/^(\d{3})-(\d{3})$/);
+    if (range) {
+      for (let code = Number(range[1]); code <= Number(range[2]); code++) set.add(code);
+    } else if (/^\d{3}$/.test(item)) {
+      set.add(Number(item));
+    } else {
+      throw new Error('Healthy statuses must look like 200,204 or 200-299.');
+    }
+  }
+  return set;
+}
+
+async function probe(url, timeoutMs, method, expect) {
   const started = performance.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store', signal: controller.signal });
+    const response = await fetch(url, { method, mode: 'cors', credentials: 'omit', cache: 'no-store', signal: controller.signal });
     const latency = Math.round(performance.now() - started);
-    return { url, kind: response.status >= 200 && response.status < 400 ? 'ok' : 'failed', label: String(response.status), latency };
+    return { url, kind: (expect ? expect.has(response.status) : response.status >= 200 && response.status < 400) ? 'ok' : 'failed', label: String(response.status), latency };
   } catch (error) {
     if (error && error.name === 'AbortError') {
       return { url, kind: 'failed', label: 'timeout', latency: Math.round(performance.now() - started) };
@@ -107,7 +137,7 @@ async function probe(url, timeoutMs) {
     const retryController = new AbortController();
     const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
     try {
-      await fetch(url, { method: 'GET', mode: 'no-cors', credentials: 'omit', cache: 'no-store', signal: retryController.signal });
+      await fetch(url, { method, mode: 'no-cors', credentials: 'omit', cache: 'no-store', signal: retryController.signal });
       return { url, kind: 'opaque', label: 'reachable, status hidden by CORS', latency: Math.round(performance.now() - retryStarted) };
     } catch (retryError) {
       const label = retryError && retryError.name === 'AbortError' ? 'timeout' : 'unreachable';
@@ -129,9 +159,14 @@ runButton.addEventListener('click', async () => {
   resultsBox.innerHTML = '';
   let urls;
   const timeoutMs = Number(document.getElementById('timeout').value);
+  const rounds = Number(document.getElementById('rounds').value);
+  const method = document.getElementById('method').value;
+  let expect = null;
   try {
     urls = parseUrls();
     if (!Number.isFinite(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new Error('Timeout must be from 100 to 30000 ms.');
+    if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) throw new Error('Rounds must be from 1 to 10.');
+    expect = parseExpect();
   } catch (error) {
     resultsBox.innerHTML = '<div class="result"><span class="tag failed">usage error</span><span></span></div>';
     resultsBox.firstChild.lastChild.textContent = error.message;
@@ -140,7 +175,19 @@ runButton.addEventListener('click', async () => {
   runButton.disabled = true;
   runButton.textContent = 'Racing...';
   try {
-    const results = rank(await Promise.all(urls.map(url => probe(url, timeoutMs))));
+    const perUrl = await Promise.all(urls.map(async url => {
+      const attempts = [];
+      for (let round = 0; round < rounds; round++) attempts.push(await probe(url, timeoutMs, method, expect));
+      const okAttempts = attempts.filter(a => a.kind === 'ok');
+      const opaqueAttempts = attempts.filter(a => a.kind === 'opaque');
+      const chosen = okAttempts.length ? okAttempts : opaqueAttempts.length ? opaqueAttempts : attempts;
+      const latencies = chosen.map(a => a.latency).sort((a, b) => a - b);
+      const median = latencies[Math.floor(latencies.length / 2)];
+      const kind = okAttempts.length ? 'ok' : opaqueAttempts.length ? 'opaque' : 'failed';
+      const label = chosen[chosen.length - 1].label + (rounds > 1 ? '  ' + okAttempts.length + '/' + attempts.length + ' ok' : '');
+      return { url, kind, label, latency: median };
+    }));
+    const results = rank(perUrl);
     let winnerShown = false;
     for (const result of results) {
       const row = document.createElement('div');

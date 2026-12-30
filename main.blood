@@ -8,6 +8,10 @@ pub struct ProbeResult {
     pub ok: bool,
     pub status: u16,
     pub latency_ms: u64,
+    pub min_ms: u64,
+    pub max_ms: u64,
+    pub successes: u64,
+    pub attempts: u64,
     pub error: str,
 }
 
@@ -18,38 +22,163 @@ pub struct Report {
 }
 
 @derive(std.Eq, std.Show)
+pub struct ProbeOptions {
+    pub timeout_ms: u64,
+    pub method: str,
+    pub headers: Vec<(str, str)>,
+    pub expect: Vec<u16>,
+}
+
+@derive(std.Eq, std.Show)
 pub struct Config {
     pub urls: Vec<str>,
     pub timeout_ms: u64,
-    pub json: bool,
+    pub output: str,
     pub allow_http: bool,
     pub allow_private: bool,
+    pub rounds: u64,
+    pub retries: u64,
+    pub interval_ms: u64,
+    pub method: str,
+    pub headers: Vec<(str, str)>,
+    pub expect: Vec<u16>,
+    pub config_file: str,
     pub help: bool,
     pub version: bool,
     pub error: str,
 }
 
 pub fn usage() -> str {
-    "racecheck 0.1.0\n\nUsage:\n  racecheck [--timeout MS] [--json] URL [URL ...]\n\nRace public HTTP/HTTPS endpoints in parallel and report the fastest healthy one.\nHealthy means an HTTP status from 200 to 399.\n\nOptions:\n  --timeout MS   Per-endpoint timeout, 100 to 30000 ms (default 2000)\n  --json         Print a JSON report for scripts\n  --allow-http   Allow plain http:// endpoints (default: HTTPS only)\n  --allow-private Allow localhost and private IP endpoints\n  --help         Show this help\n  --version      Show the version\n\nExit codes: 0 winner found, 1 every endpoint failed, 2 usage error.\nPublic endpoints only. Do not pass URLs with credentials or secrets.\n"
+    "racecheck 0.2.0\n\nUsage:\n  racecheck [options] URL [URL ...]\n  racecheck --config endpoints.txt [options]\n\nRace public HTTP/HTTPS endpoints in parallel and report the fastest healthy one.\nHealthy means an HTTP status from 200 to 399, unless --expect says otherwise.\n\nOptions:\n  --timeout MS     Per-attempt timeout, 100 to 30000 ms (default 2000)\n  --rounds N       Probe rounds per endpoint, 1 to 10 (default 1, median latency)\n  --retries N      Extra attempts after a failed round, 0 to 5 (default 0)\n  --interval MS    Wait between rounds, 0 to 5000 ms (default 0)\n  --method METHOD  GET or HEAD (default GET)\n  --expect LIST    Healthy statuses, for example 200,204 or 200-299\n  --header H       Extra header 'Name: value', repeatable, max 10\n  --user-agent UA  Set the User-Agent header\n  --config FILE    Read endpoints from a file, one URL per line, # comments\n  --json           Print a JSON report for scripts\n  --csv            Print a CSV report for spreadsheets\n  --quiet          Print only the winning URL\n  --allow-http     Allow plain http:// endpoints (default: HTTPS only)\n  --allow-private  Allow localhost and private IP endpoints\n  --help           Show this help\n  --version        Show the version\n\nExit codes: 0 winner found, 1 every endpoint failed, 2 usage error.\nAt most 20 endpoints per run. URLs with credentials are rejected.\nHeader values are sent to every endpoint and never printed. Do not put\nsecrets in shell history; prefer a config file with restricted permissions.\n"
 }
 
 priv fn bad_config(message: str) -> Config {
-    Config { urls: [], timeout_ms: 2000, json: false, allow_http: false, allow_private: false, help: false, version: false, error: message.clone() }
+    Config {
+        urls: [],
+        timeout_ms: 2000,
+        output: "table",
+        allow_http: false,
+        allow_private: false,
+        rounds: 1,
+        retries: 0,
+        interval_ms: 0,
+        method: "GET",
+        headers: [],
+        expect: [],
+        config_file: "",
+        help: false,
+        version: false,
+        error: message.clone(),
+    }
+}
+
+priv fn valid_url(url: str) -> bool {
+    (url.starts_with("http://") || url.starts_with("https://")) && !url.contains("@")
+}
+
+priv fn parse_range(text: str, low: u64, high: u64) -> Option<u64> {
+    let parsed = std.num.parse_u64(text.trim()) ?? 18446744073709551615
+    if parsed >= low && parsed <= high { .Some(parsed) } else { .None }
+}
+
+pub fn parse_expect(text: str) -> (Vec<u16>, str) {
+    let statuses: Vec<u16> = []
+    for part in text.split(",") {
+        let item = part.trim()
+        if item.is_empty() {
+            return ([], "--expect needs statuses like 200,204 or 200-299")
+        }
+        if item.contains("-") {
+            let bounds = item.split("-")
+            if bounds.len() != 2 {
+                return ([], "--expect range must look like 200-299")
+            }
+            let first = parse_range(bounds[0], 100, 599)
+            let last = parse_range(bounds[1], 100, 599)
+            if first is .None || last is .None {
+                return ([], "--expect statuses must be from 100 to 599")
+            }
+            let start = first ?? 0
+            let end = last ?? 0
+            if end < start {
+                return ([], "--expect range end must not be below its start")
+            }
+            let code = start
+            while code <= end {
+                statuses.push(code.to_u16())
+                code += 1
+            }
+        } else {
+            let parsed = parse_range(item, 100, 599)
+            if parsed is .None {
+                return ([], "--expect statuses must be from 100 to 599")
+            }
+            statuses.push((parsed ?? 0).to_u16())
+        }
+    }
+    if statuses.is_empty() {
+        ([], "--expect needs at least one status")
+    } else {
+        (statuses, "")
+    }
+}
+
+pub fn parse_header(text: str) -> Option<(str, str)> {
+    let colon = text.find(":") ?? 18446744073709551615
+    if colon == 18446744073709551615 || colon == 0 {
+        .None
+    } else {
+        let name = text[0..colon].trim()
+        let value = text[colon + 1..text.len()].trim()
+        if name.is_empty() || value.is_empty() || name.contains(" ") {
+            .None
+        } else if name == "Host" || name == "host" || name == "Content-Length" || name == "content-length" || name == "Transfer-Encoding" || name == "transfer-encoding" || name == "Connection" || name == "connection" {
+            .None
+        } else {
+            .Some((name.clone(), value.clone()))
+        }
+    }
+}
+
+pub fn parse_endpoint_file(text: str) -> (Vec<str>, str) {
+    let urls: Vec<str> = []
+    for line in text.lines() {
+        let item = line.trim()
+        if item.is_empty() || item.starts_with("#") {
+            continue
+        }
+        if !valid_url(item) {
+            return ([], "config file has an unsupported URL or credentials: $item")
+        }
+        urls.push(item.clone())
+    }
+    (urls, "")
 }
 
 pub fn parse_args(args: Vec<str>) -> Config {
     let urls: Vec<str> = []
     let timeout_ms: u64 = 2000
-    let json = false
+    let output = "table"
     let allow_http = false
     let allow_private = false
+    let rounds: u64 = 1
+    let retries: u64 = 0
+    let interval_ms: u64 = 0
+    let method = "GET"
+    let headers: Vec<(str, str)> = []
+    let expect: Vec<u16> = []
+    let config_file = ""
     let help = false
     let version = false
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i]
         if arg == "--json" {
-            json = true
+            output = "json"
+        } else if arg == "--csv" {
+            output = "csv"
+        } else if arg == "--quiet" {
+            output = "quiet"
         } else if arg == "--allow-http" {
             allow_http = true
         } else if arg == "--allow-private" {
@@ -58,23 +187,91 @@ pub fn parse_args(args: Vec<str>) -> Config {
             help = true
         } else if arg == "--version" {
             version = true
-        } else if arg == "--timeout" {
-            if i + 1 >= args.len() {
-                return bad_config("--timeout needs a value in milliseconds")
-            }
-            i += 1
-            let parsed = std.num.parse_u64(args[i]) ?? 0
-            if TimeoutMs.check(parsed) is .None {
-                return bad_config("--timeout must be from 100 to 30000 ms")
-            }
-            timeout_ms = parsed
-        } else if arg.starts_with("--timeout=") {
-            let value = arg[10..arg.len()]
+        } else if arg == "--timeout" || arg.starts_with("--timeout=") {
+            let value = if arg == "--timeout" {
+                if i + 1 >= args.len() { return bad_config("--timeout needs a value in milliseconds") }
+                i += 1
+                args[i]
+            } else { arg[10..arg.len()] }
             let parsed = std.num.parse_u64(value) ?? 0
             if TimeoutMs.check(parsed) is .None {
                 return bad_config("--timeout must be from 100 to 30000 ms")
             }
             timeout_ms = parsed
+        } else if arg == "--rounds" || arg.starts_with("--rounds=") {
+            let value = if arg == "--rounds" {
+                if i + 1 >= args.len() { return bad_config("--rounds needs a value") }
+                i += 1
+                args[i]
+            } else { arg[9..arg.len()] }
+            let parsed = parse_range(value, 1, 10)
+            if parsed is .None { return bad_config("--rounds must be from 1 to 10") }
+            rounds = parsed ?? 1
+        } else if arg == "--retries" || arg.starts_with("--retries=") {
+            let value = if arg == "--retries" {
+                if i + 1 >= args.len() { return bad_config("--retries needs a value") }
+                i += 1
+                args[i]
+            } else { arg[10..arg.len()] }
+            let parsed = parse_range(value, 0, 5)
+            if parsed is .None { return bad_config("--retries must be from 0 to 5") }
+            retries = parsed ?? 0
+        } else if arg == "--interval" || arg.starts_with("--interval=") {
+            let value = if arg == "--interval" {
+                if i + 1 >= args.len() { return bad_config("--interval needs a value in milliseconds") }
+                i += 1
+                args[i]
+            } else { arg[11..arg.len()] }
+            let parsed = parse_range(value, 0, 5000)
+            if parsed is .None { return bad_config("--interval must be from 0 to 5000 ms") }
+            interval_ms = parsed ?? 0
+        } else if arg == "--method" || arg.starts_with("--method=") {
+            let value = if arg == "--method" {
+                if i + 1 >= args.len() { return bad_config("--method needs GET or HEAD") }
+                i += 1
+                args[i]
+            } else { arg[9..arg.len()] }
+            if value == "GET" || value == "get" {
+                method = "GET"
+            } else if value == "HEAD" || value == "head" {
+                method = "HEAD"
+            } else {
+                return bad_config("--method must be GET or HEAD")
+            }
+        } else if arg == "--expect" || arg.starts_with("--expect=") {
+            let value = if arg == "--expect" {
+                if i + 1 >= args.len() { return bad_config("--expect needs statuses like 200,204") }
+                i += 1
+                args[i]
+            } else { arg[9..arg.len()] }
+            let parsed = parse_expect(value)
+            if !parsed.1.is_empty() { return bad_config(parsed.1) }
+            expect = parsed.0
+        } else if arg == "--header" || arg.starts_with("--header=") {
+            let value = if arg == "--header" {
+                if i + 1 >= args.len() { return bad_config("--header needs 'Name: value'") }
+                i += 1
+                args[i]
+            } else { arg[9..arg.len()] }
+            let parsed = parse_header(value)
+            if parsed is .None { return bad_config("--header must look like 'Name: value' and must not set Host, Content-Length, Transfer-Encoding or Connection") }
+            headers.push(parsed ?? ("", ""))
+        } else if arg == "--user-agent" || arg.starts_with("--user-agent=") {
+            let value = if arg == "--user-agent" {
+                if i + 1 >= args.len() { return bad_config("--user-agent needs a value") }
+                i += 1
+                args[i]
+            } else { arg[13..arg.len()] }
+            if value.trim().is_empty() { return bad_config("--user-agent must not be empty") }
+            headers.push(("User-Agent", value.clone()))
+        } else if arg == "--config" || arg == "--file" || arg.starts_with("--config=") || arg.starts_with("--file=") {
+            let value = if arg == "--config" || arg == "--file" {
+                if i + 1 >= args.len() { return bad_config("--config needs a file path") }
+                i += 1
+                args[i]
+            } else if arg.starts_with("--config=") { arg[9..arg.len()] } else { arg[7..arg.len()] }
+            if value.trim().is_empty() { return bad_config("--config needs a file path") }
+            config_file = value.clone()
         } else if arg.starts_with("http://") || arg.starts_with("https://") {
             if arg.contains("@") {
                 return bad_config("URLs with credentials are not supported")
@@ -85,17 +282,44 @@ pub fn parse_args(args: Vec<str>) -> Config {
         }
         i += 1
     }
+    if headers.len() > 10 {
+        return bad_config("at most 10 headers per run")
+    }
     if urls.len() > 20 {
         return bad_config("at most 20 endpoints per run")
     }
-    if urls.is_empty() && !help && !version {
-        return bad_config("give at least one http:// or https:// URL")
+    if urls.is_empty() && config_file.is_empty() && !help && !version {
+        return bad_config("give at least one http:// or https:// URL, or --config FILE")
     }
-    Config { urls, timeout_ms, json, allow_http, allow_private, help, version, error: "" }
+    Config {
+        urls,
+        timeout_ms,
+        output,
+        allow_http,
+        allow_private,
+        rounds,
+        retries,
+        interval_ms,
+        method,
+        headers,
+        expect,
+        config_file,
+        help,
+        version,
+        error: "",
+    }
+}
+
+pub fn status_ok(status: u16, expect: Vec<u16>) -> bool {
+    if expect.is_empty() {
+        status >= 200 && status < 400
+    } else {
+        expect.contains(status)
+    }
 }
 
 pub fn healthy(result: ProbeResult) -> bool {
-    result.ok && result.status >= 200 && result.status < 400
+    result.ok && result.successes > 0
 }
 
 priv fn compare_results(a: ProbeResult, b: ProbeResult) -> Ordering {
@@ -103,6 +327,8 @@ priv fn compare_results(a: ProbeResult, b: ProbeResult) -> Ordering {
     let b_healthy = healthy(b)
     if a_healthy != b_healthy {
         if a_healthy { .Less } else { .Greater }
+    } else if a.successes != b.successes {
+        if a.successes > b.successes { .Less } else { .Greater }
     } else if a.latency_ms != b.latency_ms {
         if a.latency_ms < b.latency_ms { .Less } else { .Greater }
     } else {
@@ -124,6 +350,54 @@ pub fn winner(move results: Vec<ProbeResult>) -> Option<str> {
         .Some(ranked[0].url.clone())
     } else {
         .None
+    }
+}
+
+pub fn median(move values: Vec<u64>) -> u64 {
+    if values.is_empty() {
+        0
+    } else {
+        let sorted = move values
+        sorted.sort()
+        sorted[sorted.len() / 2]
+    }
+}
+
+pub fn aggregate(move url: str, move attempts: Vec<ProbeResult>) -> ProbeResult {
+    let attempt_count = attempts.len()
+    let successes: u64 = 0
+    let healthy_latencies: Vec<u64> = []
+    let all_latencies: Vec<u64> = []
+    let status: u16 = 0
+    let error = ""
+    for attempt in attempts {
+        all_latencies.push(attempt.latency_ms)
+        status = attempt.status
+        if attempt.ok {
+            successes += 1
+            healthy_latencies.push(attempt.latency_ms)
+            error = ""
+        } else {
+            error = attempt.error.clone()
+        }
+    }
+    let chosen = if healthy_latencies.is_empty() { all_latencies.clone() } else { healthy_latencies.clone() }
+    let min_ms: u64 = if chosen.is_empty() { 0 } else { chosen[0] }
+    let max_ms: u64 = 0
+    for value in chosen {
+        if min_ms == 0 || value < min_ms { min_ms = value }
+        if value > max_ms { max_ms = value }
+    }
+    ProbeResult {
+        url,
+        ok: successes > 0,
+        status,
+        latency_ms: median(move chosen),
+        min_ms,
+        max_ms,
+        successes,
+        attempts: attempt_count,
+        error,
     }
 }
 
@@ -149,6 +423,9 @@ pub fn format_table(move results: Vec<ProbeResult>) -> str {
             out.push("-")
         }
         out.push("  ${result.latency_ms} ms")
+        if result.attempts > 1 {
+            out.push("  ${result.successes}/${result.attempts} ok  min ${result.min_ms}  max ${result.max_ms}")
+        }
         if !result.error.is_empty() {
             out.push("  ")
             out.push(result.error)
@@ -175,27 +452,64 @@ pub fn format_json(move results: Vec<ProbeResult>) -> str {
     std.json.encode(Report { winner: best, results: ranked })
 }
 
-pub fn probe(url: str, timeout_ms: u64) -> ProbeResult needs { http.Client } {
+priv fn csv_cell(text: str) -> str {
+    let escaped = text.replace("\"", "\"\"")
+    "\"$escaped\""
+}
+
+pub fn format_csv(move results: Vec<ProbeResult>) -> str {
+    let ranked = rank(move results)
+    let out = "url,ok,status,latency_ms,min_ms,max_ms,successes,attempts,error\n"
+    for result in ranked {
+        out.push(csv_cell(result.url))
+        out.push(if result.ok { ",true" } else { ",false" })
+        out.push(",${result.status},${result.latency_ms},${result.min_ms},${result.max_ms},${result.successes},${result.attempts},")
+        out.push(csv_cell(result.error))
+        out.push("\n")
+    }
+    move out
+}
+
+pub fn format_quiet(move results: Vec<ProbeResult>) -> str {
+    let best = winner(move results)
+    if best is .Some(url) { "$url\n" } else { "" }
+}
+
+pub fn probe_once(url: str, options: ProbeOptions) -> ProbeResult needs { http.Client } {
     let started = std.perf.now_ns()
     let timeout = http.ClientTimeout {
-        connect_ms: timeout_ms,
-        headers_ms: timeout_ms,
-        total_ms: timeout_ms,
-        idle_ms: timeout_ms,
+        connect_ms: options.timeout_ms,
+        headers_ms: options.timeout_ms,
+        total_ms: options.timeout_ms,
+        idle_ms: options.timeout_ms,
     }
-    let options = http.RequestOptions {
+    let request_headers: Vec<(str, str)> = []
+    for header in options.headers {
+        request_headers.push((header.0.clone(), header.1.clone()))
+    }
+    let request_options = http.RequestOptions {
+        headers: request_headers,
         timeout: .Some(timeout),
         max_response_bytes: .Some(65536),
     }
     try {
-        let response = http.Client.get(url, options)?
+        let response = if options.method == "HEAD" {
+            http.Client.head(url, request_options)?
+        } else {
+            http.Client.get(url, request_options)?
+        }
         let latency_ms = (std.perf.now_ns() - started) / 1000000
+        let ok = status_ok(response.status, options.expect)
         ProbeResult {
             url: url.clone(),
-            ok: response.status >= 200 && response.status < 400,
+            ok,
             status: response.status,
             latency_ms,
-            error: "",
+            min_ms: latency_ms,
+            max_ms: latency_ms,
+            successes: if ok { 1 } else { 0 },
+            attempts: 1,
+            error: if ok { "" } else { "unexpected status ${response.status}" },
         }
     } catch {
         e => {
@@ -205,18 +519,46 @@ pub fn probe(url: str, timeout_ms: u64) -> ProbeResult needs { http.Client } {
                 ok: false,
                 status: http.ClientError.status(e) ?? 0,
                 latency_ms,
+                min_ms: latency_ms,
+                max_ms: latency_ms,
+                successes: 0,
+                attempts: 1,
                 error: http.ClientError.describe(e),
             }
         }
     }
 }
 
-pub fn probe_all(move urls: Vec<str>, timeout_ms: u64) -> Vec<ProbeResult> needs { std.tasks.Tasks, http.Client } {
-    let jobs: Vec<(str, u64)> = []
-    for url in urls {
-        jobs.push((url.clone(), timeout_ms))
+priv fn probe(url: str, timeout_ms: u64) -> ProbeResult needs { http.Client } {
+    probe_once(url, ProbeOptions { timeout_ms, method: "GET", headers: [], expect: [] })
+}
+
+pub fn probe_endpoint(url: str, options: ProbeOptions, rounds: u64, retries: u64, interval_ms: u64) -> ProbeResult needs { std.tasks.Tasks, http.Client } {
+    let attempts: Vec<ProbeResult> = []
+    let round: u64 = 0
+    while round < rounds {
+        if round > 0 && interval_ms > 0 {
+            try { std.tasks.sleep(std.time.millis(interval_ms.to_i64()))? } catch { std.tasks.Cancelled { .. } => round = rounds }
+        }
+        let attempt = probe_once(url, options)
+        attempts.push(attempt.clone())
+        let retry: u64 = 0
+        while !attempt.ok && retry < retries {
+            retry += 1
+            attempt = probe_once(url, options)
+            attempts.push(attempt.clone())
+        }
+        round += 1
     }
-    std.tasks.par_map(jobs.view_of(), { job => probe(job.0, job.1) })
+    aggregate(move url.clone(), move attempts)
+}
+
+pub fn probe_all(move urls: Vec<str>, options: ProbeOptions, rounds: u64, retries: u64, interval_ms: u64) -> Vec<ProbeResult> needs { std.tasks.Tasks, http.Client } {
+    let jobs: Vec<(str, ProbeOptions, u64, u64, u64)> = []
+    for url in urls {
+        jobs.push((url.clone(), options.clone(), rounds, retries, interval_ms))
+    }
+    std.tasks.par_map(jobs.view_of(), { job => probe_endpoint(job.0, job.1, job.2, job.3, job.4) })
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
@@ -230,34 +572,72 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out(usage())?
             0
         } else if config.version {
-            std.sys.Stdio.write_out("racecheck 0.1.0\n")?
+            std.sys.Stdio.write_out("racecheck 0.2.0\n")?
             0
         } else {
-            let reactor_config = http.ClientReactorConfig.default()
-                .with_allow_http(config.allow_http)
-                .with_allow_private_ips(config.allow_private)
-            provide { http.Client.ReactorWithTls(reactor_config) } {
-                let results = probe_all(move config.urls, config.timeout_ms)
-                let best = winner(move results.clone())
-                if config.json {
-                    std.sys.Stdio.write_out(format_json(move results))?
-                    std.sys.Stdio.write_out("\n")?
+            let urls = config.urls.clone()
+            let file_error = ""
+            if !config.config_file.is_empty() {
+                let text = try { std.sys.Fs.read_text(config.config_file)? } catch { std.sys.IoError { .. } => "\u{0}unreadable", std.Malformed { .. } => "\u{0}unreadable" }
+                if text.starts_with("\u{0}") {
+                    file_error = "could not read config file: ${config.config_file}"
                 } else {
-                    std.sys.Stdio.write_out(format_table(move results))?
+                    let parsed = parse_endpoint_file(text)
+                    if !parsed.1.is_empty() {
+                        file_error = parsed.1.clone()
+                    } else {
+                        for url in parsed.0 {
+                            urls.push(url.clone())
+                        }
+                    }
                 }
-                if best is .Some(_) { 0 } else { 1 }
+            }
+            if !file_error.is_empty() || urls.is_empty() || urls.len() > 20 {
+                let message = if !file_error.is_empty() { file_error } else if urls.is_empty() { "give at least one endpoint" } else { "at most 20 endpoints per run" }
+                std.sys.Stdio.eprintln("racecheck: $message\n")
+                2
+            } else {
+                let reactor_config = http.ClientReactorConfig.default()
+                    .with_allow_http(config.allow_http)
+                    .with_allow_private_ips(config.allow_private)
+                provide { http.Client.ReactorWithTls(reactor_config) } {
+                    let options = ProbeOptions {
+                        timeout_ms: config.timeout_ms,
+                        method: config.method.clone(),
+                        headers: config.headers.clone(),
+                        expect: config.expect.clone(),
+                    }
+                    let results = probe_all(move urls, options, config.rounds, config.retries, config.interval_ms)
+                    let best = winner(move results.clone())
+                    if config.output == "json" {
+                        std.sys.Stdio.write_out(format_json(move results))?
+                        std.sys.Stdio.write_out("\n")?
+                    } else if config.output == "csv" {
+                        std.sys.Stdio.write_out(format_csv(move results))?
+                    } else if config.output == "quiet" {
+                        std.sys.Stdio.write_out(format_quiet(move results))?
+                    } else {
+                        std.sys.Stdio.write_out(format_table(move results))?
+                    }
+                    if best is .Some(_) { 0 } else { 1 }
+                }
             }
         }
     }
 }
 
 priv fn sample(move url: str, status: u16, latency_ms: u64) -> ProbeResult {
+    let ok = status >= 200 && status < 400
     ProbeResult {
         url,
-        ok: status >= 200 && status < 400,
+        ok,
         status,
         latency_ms,
-        error: if status >= 200 && status < 400 { "" } else { "failed" },
+        min_ms: latency_ms,
+        max_ms: latency_ms,
+        successes: if ok { 1 } else { 0 },
+        attempts: 1,
+        error: if ok { "" } else { "failed" },
     }
 }
 
@@ -265,13 +645,15 @@ test "parse defaults" {
     let config = parse_args(["https://example.com/health"])
     assert config.error.is_empty()
     assert config.timeout_ms == 2000
+    assert config.rounds == 1
+    assert config.method == "GET"
     assert config.urls.len() == 1
 }
 
 test "parse json and timeout" {
     let config = parse_args(["--json", "--timeout=500", "https://a.example.com", "https://b.example.com"])
     assert config.error.is_empty()
-    assert config.json
+    assert config.output == "json"
     assert config.timeout_ms == 500
     assert config.urls.len() == 2
     let local = parse_args(["--allow-http", "--allow-private", "http://localhost:3000/health"])
@@ -280,11 +662,51 @@ test "parse json and timeout" {
     assert local.allow_private
 }
 
+test "parse v0.2 options" {
+    let config = parse_args([
+        "--rounds", "3", "--retries=2", "--interval", "100", "--method", "head",
+        "--expect", "200,204,301-302", "--header", "X-Test: yes",
+        "--user-agent", "racecheck-test", "--csv", "https://a.example.com",
+    ])
+    assert config.error.is_empty()
+    assert config.rounds == 3
+    assert config.retries == 2
+    assert config.interval_ms == 100
+    assert config.method == "HEAD"
+    assert config.expect.len() == 4
+    assert config.headers.len() == 2
+    assert config.output == "csv"
+    let file = parse_args(["--config", "endpoints.txt", "--quiet"])
+    assert file.error.is_empty()
+    assert file.config_file == "endpoints.txt"
+    assert file.output == "quiet"
+}
+
 test "parse rejects bad input" {
     assert !parse_args([]).error.is_empty()
     assert !parse_args(["ftp://example.com"]).error.is_empty()
     assert !parse_args(["--timeout", "50", "https://example.com"]).error.is_empty()
     assert !parse_args(["https://user:secret@example.com"]).error.is_empty()
+    assert !parse_args(["--rounds", "11", "https://example.com"]).error.is_empty()
+    assert !parse_args(["--method", "POST", "https://example.com"]).error.is_empty()
+    assert !parse_args(["--expect", "99", "https://example.com"]).error.is_empty()
+    assert !parse_args(["--header", "Host: evil.example", "https://example.com"]).error.is_empty()
+    assert !parse_args(["--header", "NoColon", "https://example.com"]).error.is_empty()
+}
+
+test "endpoint file parsing skips comments" {
+    let parsed = parse_endpoint_file("# regions\nhttps://a.example.com/health\n\nhttps://b.example.com/health\n")
+    assert parsed.1.is_empty()
+    assert parsed.0.len() == 2
+    let bad = parse_endpoint_file("ftp://example.com\n")
+    assert !bad.1.is_empty()
+}
+
+test "expected status decides health" {
+    assert status_ok(204, [200, 204])
+    assert !status_ok(301, [200, 204])
+    assert status_ok(301, [])
+    assert !status_ok(500, [])
 }
 
 test "healthy beats fast failure, then latency wins" {
@@ -300,6 +722,21 @@ test "healthy beats fast failure, then latency wins" {
 
 test "winner is none when every endpoint fails" {
     assert winner(move [sample(move "https://a.example.com", 500, 10)]) is .None
+}
+
+test "median and aggregate use successful rounds" {
+    assert median(move [300, 80, 120]) == 120
+    let result = aggregate(move "https://a.example.com", move [
+        sample(move "https://a.example.com", 200, 300),
+        sample(move "https://a.example.com", 503, 10),
+        sample(move "https://a.example.com", 200, 100),
+    ])
+    assert result.ok
+    assert result.successes == 2
+    assert result.attempts == 3
+    assert result.latency_ms == 300
+    assert result.min_ms == 100
+    assert result.max_ms == 300
 }
 
 test "winner is the fastest healthy endpoint" (seed: u64, mut random: std.Tape) {
@@ -326,10 +763,15 @@ test "winner is the fastest healthy endpoint" (seed: u64, mut random: std.Tape) 
     }
 }
 
-test "json report names the winner" {
+test "json csv and quiet reports" {
     let text = format_json(move [sample(move "https://a.example.com", 200, 42)])
     assert text.contains("https://a.example.com")
     assert text.contains("winner")
+    let csv = format_csv(move [sample(move "https://a.example.com", 200, 42)])
+    assert csv.contains("url,ok,status")
+    assert csv.contains("\"https://a.example.com\",true,200,42")
+    assert format_quiet(move [sample(move "https://a.example.com", 200, 42)]) == "https://a.example.com\n"
+    assert format_quiet(move [sample(move "https://a.example.com", 500, 42)]).is_empty()
 }
 
 test "probe uses the stub client, no network" {
@@ -338,6 +780,23 @@ test "probe uses the stub client, no network" {
         let result = probe("https://example.com/health", 2000)
         assert result.ok
         assert result.status == 200
+    }
+}
+
+test "head probe and rounds use the stub client" {
+    provide { std.tasks.Tasks.Deterministic, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_head("/health", 204)
+        let options = ProbeOptions {
+            timeout_ms: 2000,
+            method: "HEAD",
+            headers: [("X-Test", "yes")],
+            expect: [204],
+        }
+        let result = probe_endpoint("https://example.com/health", options, 3, 0, 0)
+        assert result.ok
+        assert result.status == 204
+        assert result.successes == 3
+        assert result.attempts == 3
     }
 }
 

@@ -1,0 +1,5 @@
+# racecheck endpoint file: one URL per line, # comments, blank lines ignored.
+# Replace these with your own regions, mirrors or providers.
+https://api-mumbai.example.com/health
+https://api-singapore.example.com/health
+https://api-frankfurt.example.com/health
