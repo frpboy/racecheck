@@ -19,7 +19,7 @@ jobs:
         env:
           BLOOD_TOOLCHAIN_AUTO: "1"
         run: |
-          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.blood/bin:$PATH"
           blood --version
