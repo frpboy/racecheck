@@ -75,14 +75,14 @@ https://example.org</textarea>
 
   <section class="panel" aria-label="CLI">
     <h2>The CLI is the real tool</h2>
-    <p>The browser page is a companion. The Blood CLI v0.2.0 probes from your machine or server, reports true HTTP status, and prints table, JSON, CSV or winner-only output. It supports rounds with median latency, retries, HEAD, expected statuses, custom headers and endpoint config files.</p>
+    <p>The browser page is a companion. The Blood CLI v0.2.1 probes from your machine or server, reports true HTTP status, and prints table, JSON, CSV or winner-only output. It supports rounds with median latency, retries, HEAD, expected statuses, custom headers and endpoint config files.</p>
     <pre>blood build racecheck.main -o ./racecheck
 ./racecheck --rounds 3 --timeout 2000 \
   https://api-mumbai.example.com/health \
   https://api-singapore.example.com/health \
   https://api-frankfurt.example.com/health</pre>
     <p>Exit codes: 0 winner found, 1 every endpoint failed, 2 usage error. HTTPS only and private IPs blocked by default, with explicit <code>--allow-http</code> and <code>--allow-private</code> flags for local development.</p>
-    <p>Blood is early pre-alpha and its TLS is unaudited. Use racecheck for public health endpoints, not as a production dependency.</p>
+    <p>Built on Blood 0.0.28 with certificate-validating TLS. Blood is still early pre-alpha, so use racecheck for public health endpoints, not as a production dependency.</p>
   </section>
 
   <footer>Built by frpboy. Read <a href="https://frpboy.hashnode.dev/what-is-blood-the-agent-first-language-from-the-opencode-team">What is Blood?</a> and <a href="https://frpboy.hashnode.dev/racecheck-racing-endpoints-in-blood-an-agent-first-language">the racecheck story</a>. <a href="https://frpboy.in/blog/what-is-blood-agent-first-language-opencode-team">Blood on frpboy.in</a> · <a href="https://frpboy.in/blog/racecheck-building-endpoint-racer-in-blood">Build story</a> · Source and releases on GitHub: <a href="https://github.com/frpboy/racecheck">github.com/frpboy/racecheck</a></footer>

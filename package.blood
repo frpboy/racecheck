@@ -1,7 +1,7 @@
 Package {
     toolchain: "0.0.28"
     name: "racecheck"
-    version: "0.2.0"
+    version: "0.2.1"
     entry: "racecheck.main"
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }

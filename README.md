@@ -120,7 +120,7 @@ racecheck is fail-closed by default, using Blood's HTTP client policy:
 - No request body, no load testing, no monitoring. Custom headers are supported for health endpoints that need them; header values are sent to every endpoint and never printed. Do not put secrets in shell history.
 - Framing headers such as Host, Content-Length, Transfer-Encoding and Connection cannot be overridden.
 
-Blood's cryptography and TLS are unaudited and Blood itself is early pre-alpha with no backward compatibility before 1.0. Use racecheck as a developer utility for public health endpoints, not as a production dependency.
+Since v0.2.1 racecheck builds on Blood 0.0.28 and validates TLS certificates against real roots through the aws-lc backed TLS layer. Blood itself is still early pre-alpha with no backward compatibility before 1.0, so use racecheck as a developer utility for public health endpoints, not as a production dependency.
 
 ## Why Blood
 

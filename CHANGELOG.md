@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.1 - 2027-01-01
+
+Blood 0.0.28 maintenance release.
+
+- Moved to Blood 0.0.28 with certificate-validating TLS through the aws-lc backed layer, replacing the removed unaudited native TLS path.
+- CI pins Blood 0.0.28 so compiler changes cannot silently break the suite.
+- Web companion and social card rethemed to the Blood look: near-black, blood red, square corners, monospace.
+- Documentation updated: TLS wording now matches the validating layer, Blood pre-alpha warning kept.
+- 14 tests, check and lint clean on Blood 0.0.28.
+
 ## v0.2.0 - 2026-12-30
 
 Feature-complete CLI release.

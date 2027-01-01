@@ -49,7 +49,7 @@ pub struct Config {
 }
 
 pub fn usage() -> str {
-    "racecheck 0.2.0\n\nUsage:\n  racecheck [options] URL [URL ...]\n  racecheck --config endpoints.txt [options]\n\nRace public HTTP/HTTPS endpoints in parallel and report the fastest healthy one.\nHealthy means an HTTP status from 200 to 399, unless --expect says otherwise.\n\nOptions:\n  --timeout MS     Per-attempt timeout, 100 to 30000 ms (default 2000)\n  --rounds N       Probe rounds per endpoint, 1 to 10 (default 1, median latency)\n  --retries N      Extra attempts after a failed round, 0 to 5 (default 0)\n  --interval MS    Wait between rounds, 0 to 5000 ms (default 0)\n  --method METHOD  GET or HEAD (default GET)\n  --expect LIST    Healthy statuses, for example 200,204 or 200-299\n  --header H       Extra header 'Name: value', repeatable, max 10\n  --user-agent UA  Set the User-Agent header\n  --config FILE    Read endpoints from a file, one URL per line, # comments\n  --json           Print a JSON report for scripts\n  --csv            Print a CSV report for spreadsheets\n  --quiet          Print only the winning URL\n  --allow-http     Allow plain http:// endpoints (default: HTTPS only)\n  --allow-private  Allow localhost and private IP endpoints\n  --help           Show this help\n  --version        Show the version\n\nExit codes: 0 winner found, 1 every endpoint failed, 2 usage error.\nAt most 20 endpoints per run. URLs with credentials are rejected.\nHeader values are sent to every endpoint and never printed. Do not put\nsecrets in shell history; prefer a config file with restricted permissions.\n"
+    "racecheck 0.2.1\n\nUsage:\n  racecheck [options] URL [URL ...]\n  racecheck --config endpoints.txt [options]\n\nRace public HTTP/HTTPS endpoints in parallel and report the fastest healthy one.\nHealthy means an HTTP status from 200 to 399, unless --expect says otherwise.\n\nOptions:\n  --timeout MS     Per-attempt timeout, 100 to 30000 ms (default 2000)\n  --rounds N       Probe rounds per endpoint, 1 to 10 (default 1, median latency)\n  --retries N      Extra attempts after a failed round, 0 to 5 (default 0)\n  --interval MS    Wait between rounds, 0 to 5000 ms (default 0)\n  --method METHOD  GET or HEAD (default GET)\n  --expect LIST    Healthy statuses, for example 200,204 or 200-299\n  --header H       Extra header 'Name: value', repeatable, max 10\n  --user-agent UA  Set the User-Agent header\n  --config FILE    Read endpoints from a file, one URL per line, # comments\n  --json           Print a JSON report for scripts\n  --csv            Print a CSV report for spreadsheets\n  --quiet          Print only the winning URL\n  --allow-http     Allow plain http:// endpoints (default: HTTPS only)\n  --allow-private  Allow localhost and private IP endpoints\n  --help           Show this help\n  --version        Show the version\n\nExit codes: 0 winner found, 1 every endpoint failed, 2 usage error.\nAt most 20 endpoints per run. URLs with credentials are rejected.\nHeader values are sent to every endpoint and never printed. Do not put\nsecrets in shell history; prefer a config file with restricted permissions.\n"
 }
 
 priv fn bad_config(message: str) -> Config {
@@ -572,7 +572,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out(usage())?
             0
         } else if config.version {
-            std.sys.Stdio.write_out("racecheck 0.2.0\n")?
+            std.sys.Stdio.write_out("racecheck 0.2.1\n")?
             0
         } else {
             let urls = config.urls.clone()
